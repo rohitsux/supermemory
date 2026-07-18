@@ -10,8 +10,12 @@ import {
 	SelectTrigger,
 	SelectValue,
 } from "@ui/components/select"
+import { ToggleGroup, ToggleGroupItem } from "@ui/components/toggle-group"
 import {
+	type BrainModelConfig,
 	type BrainModelRole,
+	type BrainReasoningEffort,
+	type BrainReasoningKey,
 	useBrainModels,
 	useUpdateBrainModels,
 } from "@/hooks/use-brain-models"
@@ -33,23 +37,47 @@ const MODEL_LABELS: Record<string, string> = {
 
 const labelFor = (id: string) => MODEL_LABELS[id] ?? id
 
-const ROWS: { role: BrainModelRole; title: string; help: string }[] = [
+const EFFORT_LABELS: Record<BrainReasoningEffort, string> = {
+	low: "Low",
+	medium: "Medium",
+	high: "High",
+	xhigh: "Extra high",
+}
+
+const ROWS: {
+	role: BrainModelRole
+	effortKey: BrainReasoningKey
+	title: string
+	help: string
+	effortHelp: string
+}[] = [
 	{
 		role: "main",
+		effortKey: "mainEffort",
 		title: "Main model",
 		help: "Reasoning, tool use, and the final Slack answer.",
+		effortHelp:
+			"Controls depth for answers and tool use. Higher effort can improve complex work but may take longer.",
 	},
 	{
 		role: "triage",
+		effortKey: "triageEffort",
 		title: "Triage model",
 		help: "Decides whether and how the brain replies to a message.",
+		effortHelp:
+			"Controls depth for message routing and connected-app safety classification.",
 	},
 	{
 		role: "research",
+		effortKey: "researchEffort",
 		title: "Research model",
 		help: "Grounded web research during company research.",
+		effortHelp: "Controls depth for each grounded company-research web search.",
 	},
 ]
+
+const extraHighIsBounded = (model: string): boolean =>
+	model.startsWith("grok-") || model.startsWith("gpt-")
 
 const controlClass = cn(
 	dmSans125ClassName(),
@@ -86,9 +114,7 @@ export default function CompanyBrainModels({
 	const modelsQuery = useBrainModels(isCompanyBrain)
 	const update = useUpdateBrainModels()
 
-	const [draft, setDraft] = useState<Partial<Record<BrainModelRole, string>>>(
-		{},
-	)
+	const [draft, setDraft] = useState<Partial<BrainModelConfig>>({})
 
 	const resolved = modelsQuery.data?.resolved
 	const defaults = modelsQuery.data?.defaults
@@ -96,12 +122,19 @@ export default function CompanyBrainModels({
 
 	const valueFor = (role: BrainModelRole): string =>
 		draft[role] ?? resolved?.[role] ?? ""
+	const effortFor = (key: BrainReasoningKey): BrainReasoningEffort | "" =>
+		draft[key] ?? resolved?.[key] ?? defaults?.[key] ?? ""
 
 	const dirty = useMemo(() => {
 		if (!resolved) return false
-		return ROWS.some(
-			({ role }) => draft[role] && draft[role] !== resolved[role],
-		)
+		return ROWS.some(({ role, effortKey }) => {
+			const modelChanged =
+				draft[role] !== undefined && draft[role] !== resolved[role]
+			const effortChanged =
+				draft[effortKey] !== undefined &&
+				draft[effortKey] !== resolved[effortKey]
+			return modelChanged || effortChanged
+		})
 	}, [draft, resolved])
 
 	if (!isCompanyBrain) return null
@@ -133,9 +166,11 @@ export default function CompanyBrainModels({
 				</p>
 			) : (
 				<div className="flex flex-col gap-4">
-					{ROWS.map(({ role, title, help }) => {
+					{ROWS.map(({ role, effortKey, title, help, effortHelp }) => {
 						const options = choices?.[role] ?? []
 						const current = valueFor(role)
+						const effortOptions = choices?.[effortKey] ?? []
+						const currentEffort = effortFor(effortKey)
 						return (
 							<div key={role} className="flex flex-col gap-1.5">
 								<div className="flex items-center justify-between gap-3">
@@ -187,6 +222,78 @@ export default function CompanyBrainModels({
 								>
 									{help}
 								</span>
+
+								{effortOptions.length > 0 ? (
+									<div className="mt-1 flex flex-col gap-1.5">
+										<div className="flex items-center justify-between gap-3">
+											<span
+												className={cn(
+													dmSans125ClassName(),
+													"text-[12px] font-medium text-[#D4D4D4]",
+												)}
+											>
+												Reasoning effort
+											</span>
+											{defaults?.[effortKey] === currentEffort ? (
+												<span
+													className={cn(
+														dmSans125ClassName(),
+														"text-[11px] text-[#737373]",
+													)}
+												>
+													Default
+												</span>
+											) : null}
+										</div>
+										<ToggleGroup
+											type="single"
+											value={currentEffort}
+											disabled={disabled}
+											aria-label={`${title} reasoning effort`}
+											onValueChange={(value) => {
+												if (!value) return
+												setDraft((currentDraft) => ({
+													...currentDraft,
+													[effortKey]: value as BrainReasoningEffort,
+												}))
+											}}
+											className="w-full gap-1 rounded-[10px] border border-white/[0.08] bg-[#0D0F14] p-1"
+										>
+											{effortOptions.map((effort) => (
+												<ToggleGroupItem
+													key={effort}
+													value={effort}
+													aria-label={EFFORT_LABELS[effort]}
+													className={cn(
+														dmSans125ClassName(),
+														"h-7 rounded-[7px] px-1 text-[11px] text-[#9A9A9A] first:rounded-[7px] last:rounded-[7px] hover:bg-white/[0.06] hover:text-[#FAFAFA] data-[state=on]:bg-[#FAFAFA] data-[state=on]:text-[#0D0F14]",
+													)}
+												>
+													{EFFORT_LABELS[effort]}
+												</ToggleGroupItem>
+											))}
+										</ToggleGroup>
+										<span
+											className={cn(
+												dmSans125ClassName(),
+												"text-[12px] text-[#737373]",
+											)}
+										>
+											{effortHelp}
+										</span>
+										{currentEffort === "xhigh" &&
+										extraHighIsBounded(current) ? (
+											<span
+												className={cn(
+													dmSans125ClassName(),
+													"text-[11px] text-amber-300/80",
+												)}
+											>
+												Extra high maps to High for this model provider.
+											</span>
+										) : null}
+									</div>
+								) : null}
 							</div>
 						)
 					})}
@@ -202,10 +309,16 @@ export default function CompanyBrainModels({
 								type="button"
 								disabled={disabled || !dirty}
 								onClick={() => {
-									const patch: Partial<Record<BrainModelRole, string>> = {}
-									for (const { role } of ROWS) {
+									const patch: Partial<BrainModelConfig> = {}
+									for (const { role, effortKey } of ROWS) {
 										if (draft[role] && draft[role] !== resolved?.[role]) {
 											patch[role] = draft[role]
+										}
+										if (
+											draft[effortKey] &&
+											draft[effortKey] !== resolved?.[effortKey]
+										) {
+											patch[effortKey] = draft[effortKey]
 										}
 									}
 									update.mutate(patch, { onSuccess: () => setDraft({}) })
